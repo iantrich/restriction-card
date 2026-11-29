@@ -3451,12 +3451,12 @@ __metadata:
   languageName: node
   linkType: hard
 
-"mime@npm:^2":
-  version: 2.6.0
-  resolution: "mime@npm:2.6.0"
+"mime@npm:^4":
+  version: 4.1.2
+  resolution: "mime@npm:4.1.2"
   bin:
-    mime: cli.js
-  checksum: 10c0/a7f2589900d9c16e3bdf7672d16a6274df903da958c1643c9c45771f0478f3846dcb1097f31eb9178452570271361e2149310931ec705c037210fc69639c8e6c
+    mime: bin/cli.js
+  checksum: 10c0/fb135a0a9b6350d823fa04400816fbe164085bcd1f7b116d88e3659c2cebe08d38d33603b46a3793a2ebd44569e0aa43189c383f6f90371c19d5f0daf309e90a
   languageName: node
   linkType: hard
 
@@ -4024,7 +4024,7 @@ __metadata:
     prettier: "npm:^3.8.1"
     rollup: "npm:^4.20.0"
     rollup-plugin-esbuild: "npm:^6.2.1"
-    rollup-plugin-serve: "npm:^1.1.1"
+    rollup-plugin-serve: "npm:^3.0.0"
     tslib: "npm:^2.6.0"
     typescript: "npm:^5.9.3"
     vite: "npm:^8.3.8"
@@ -4115,13 +4115,13 @@ __metadata:
   languageName: node
   linkType: hard
 
-"rollup-plugin-serve@npm:^1.1.1":
-  version: 1.1.1
-  resolution: "rollup-plugin-serve@npm:1.1.1"
+"rollup-plugin-serve@npm:^3.0.0":
+  version: 3.0.0
+  resolution: "rollup-plugin-serve@npm:3.0.0"
   dependencies:
-    mime: "npm:^2"
+    mime: "npm:^4"
     opener: "npm:1"
-  checksum: 10c0/afe8080056f3752fb54f7856e83d786eead72f34f5332d2ebdb97c07d6f130ffa66c1d4973cc664aea9bfcd09ccb2cf95fad2f5c072fefb78445a619d574e186
+  checksum: 10c0/af6edefc294f22aa6e39b30e662982c2e99d92d9148de2a4e8e8fbf11ee96c71e080ff5ed59f613dcc602a69e8243090f804cd330214ee9bcf672c3d69dd94d6
   languageName: node
   linkType: hard
 
