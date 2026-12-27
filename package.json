@@ -38,7 +38,7 @@
     "eslint-plugin-prettier": "^5.5.5",
     "jsdom": "^31.0.1",
     "prettier": "^3.8.1",
-    "rollup": "^4.20.0",
+    "rollup": "^5.2.1",
     "rollup-plugin-esbuild": "^6.2.1",
     "rollup-plugin-serve": "^3.0.0",
     "tslib": "^2.6.0",
