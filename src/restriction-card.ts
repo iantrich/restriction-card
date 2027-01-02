@@ -67,6 +67,8 @@ class RestrictionCard extends LitElement implements LovelaceCard {
   private _retries = 0;
   private _timers: number[] = [];
   private _cancelWaitForHelpers?: () => void;
+  private _loadingHelpers = false;
+  private _disconnectEpoch = 0;
   private _hass?: HomeAssistant;
 
   @property({ attribute: false })
@@ -121,8 +123,8 @@ class RestrictionCard extends LitElement implements LovelaceCard {
   }
 
   protected shouldUpdate(changedProps: PropertyValues): boolean {
-    // Always render when config or helpers changes
-    if (changedProps.has('_config') || changedProps.has('_helpers')) {
+    // Always render when config, helpers, or unlock state changes
+    if (changedProps.has('_config') || changedProps.has('_helpers') || changedProps.has('_unlocked')) {
       return true;
     }
 
@@ -178,6 +180,7 @@ class RestrictionCard extends LitElement implements LovelaceCard {
                     hasDoubleClick: this._config.action === 'double_tap',
                   })}
                   id="overlay"
+                  style=${styleMap({ 'pointer-events': this._unlocked ? 'none' : undefined })}
                   class=${classMap({
                     locked: !this._unlocked && !isBlocked,
                     unlocked: fadeOnUnlock,
@@ -206,14 +209,33 @@ class RestrictionCard extends LitElement implements LovelaceCard {
     `;
   }
 
+  connectedCallback(): void {
+    super.connectedCallback();
+    if (this._config && !this._helpers && !this._loadingHelpers && !this._cancelWaitForHelpers) {
+      this.loadCardHelpers();
+    }
+  }
+
   disconnectedCallback(): void {
     super.disconnectedCallback();
+    this._disconnectEpoch++;
     this._cancelWaitForHelpers?.();
     this._cancelWaitForHelpers = undefined;
+    this._loadingHelpers = false;
+    this._resetTransientState();
+  }
+
+  private _resetTransientState(): void {
     for (const id of this._timers) {
       window.clearTimeout(id);
     }
     this._timers = [];
+    this._unlocked = false;
+    this._delay = false;
+    this._maxed = false;
+    this._retries = 0;
+    this.shadowRoot?.getElementById('lock')?.classList.remove('icon-invalid');
+    this.shadowRoot?.getElementById('overlay')?.classList.remove('overlay-invalid');
   }
 
   private checkVisibilityChanged(hidden: boolean) {
@@ -317,10 +339,18 @@ class RestrictionCard extends LitElement implements LovelaceCard {
   }
 
   private async loadCardHelpers(): Promise<void> {
+    if (this._helpers || this._loadingHelpers) {
+      return;
+    }
+    this._loadingHelpers = true;
+    const epoch = this._disconnectEpoch;
+    let resolveTimeoutId: number | undefined;
     try {
       const helpersFactory = await this._waitForCardHelpers(RestrictionCard._HELPERS_TIMEOUT_MS);
-      let resolveTimeoutId: number | undefined;
-      this._helpers = await Promise.race<CardHelpers>([
+      if (this._disconnectEpoch !== epoch) {
+        return;
+      }
+      const helpers = await Promise.race<CardHelpers>([
         helpersFactory(),
         new Promise<CardHelpers>((_, reject) => {
           resolveTimeoutId = this._scheduleTimeout(
@@ -330,9 +360,20 @@ class RestrictionCard extends LitElement implements LovelaceCard {
         }),
       ]);
       this._clearScheduledTimeout(resolveTimeoutId);
+      if (this._disconnectEpoch !== epoch) {
+        return;
+      }
+      this._helpers = helpers;
       this.requestUpdate();
     } catch (error) {
-      console.error('Unable to load Home Assistant card helpers', error);
+      this._clearScheduledTimeout(resolveTimeoutId);
+      if (this._disconnectEpoch === epoch) {
+        console.error('Unable to load Home Assistant card helpers', error);
+      }
+    } finally {
+      if (this._disconnectEpoch === epoch) {
+        this._loadingHelpers = false;
+      }
     }
   }
 
@@ -457,6 +498,7 @@ class RestrictionCard extends LitElement implements LovelaceCard {
       return;
     }
 
+    const epoch = this._disconnectEpoch;
     const lock = this.shadowRoot.getElementById('lock');
     const overlay = this.shadowRoot.getElementById('overlay');
 
@@ -501,6 +543,10 @@ class RestrictionCard extends LitElement implements LovelaceCard {
           });
         } else {
           pin = prompt(titleDialog);
+        }
+
+        if (!this.isConnected || this._disconnectEpoch !== epoch) {
+          return;
         }
 
         // Dismissing the dialog is not a failed attempt
@@ -570,6 +616,10 @@ class RestrictionCard extends LitElement implements LovelaceCard {
           isConfirmed = confirm(confirmText);
         }
 
+        if (!this.isConnected || this._disconnectEpoch !== epoch) {
+          return;
+        }
+
         if (!isConfirmed) {
           return;
         }
@@ -577,12 +627,10 @@ class RestrictionCard extends LitElement implements LovelaceCard {
     }
 
     this._unlocked = true;
-    overlay.style.setProperty('pointer-events', 'none');
 
     this._scheduleTimeout(
       () => {
         this._unlocked = false;
-        overlay.style.setProperty('pointer-events', '');
       },
       (this._config.duration ?? 5) * 1000,
     );
