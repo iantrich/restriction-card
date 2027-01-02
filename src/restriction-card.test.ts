@@ -2,7 +2,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { PropertyValues } from 'lit';
 import type { HomeAssistant } from 'custom-card-helpers';
-import type { RestrictionCardConfig } from './types';
+import type { RestrictionCardConfig, WindowWithCardHelpers } from './types';
 import './restriction-card';
 
 interface RestrictionCardElementForTest extends HTMLElement {
@@ -134,6 +134,29 @@ describe('restriction-card shouldUpdate', () => {
 
     expect(card.shouldUpdate(changedProps([['hass', createHassWithEntityState(sameStateObject)]]))).toBe(false);
   });
+
+  it('returns true when _unlocked changed even alongside an unrelated hass update', () => {
+    const card = createCard();
+    const sameStateObject = { state: 'on' };
+    card._config = {
+      ...createBaseConfig(),
+      condition: {
+        entity: 'binary_sensor.test',
+        operator: '==',
+        value: 'on',
+      },
+    };
+    card._hass = createHassWithEntityState(sameStateObject);
+
+    expect(
+      card.shouldUpdate(
+        changedProps([
+          ['_unlocked', true],
+          ['hass', createHassWithEntityState(sameStateObject)],
+        ]),
+      ),
+    ).toBe(true);
+  });
 });
 
 describe('restriction-card shouldUpdate with multiple condition entities', () => {
@@ -164,6 +187,9 @@ interface PinTestCard extends HTMLElement {
   _helpers?: unknown;
   _unlocked: boolean;
   _retries: number;
+  _delay: boolean;
+  _maxed: boolean;
+  _timers: number[];
   _handleRestriction(): Promise<void>;
   updateComplete: Promise<boolean>;
 }
@@ -470,5 +496,343 @@ describe('restriction-card confirm restriction', () => {
     await card._handleRestriction();
 
     expect(showConfirmationDialog).toHaveBeenCalledWith(card, expect.objectContaining({ text: 'Really?' }));
+  });
+});
+
+describe('restriction-card disconnect lifecycle', () => {
+  afterEach(() => {
+    document.body.innerHTML = '';
+    delete (window as WindowWithCardHelpers).loadCardHelpers;
+    vi.useRealTimers();
+  });
+
+  it('relocks and restores overlay pointer-events after detach and re-attach (without unlocked_icon)', async () => {
+    vi.useFakeTimers();
+    const card = await mountPinCard({ ...pinConfig('1234'), locked_icon: 'mdi:lock', duration: 5 }, '1234');
+    const timersBeforeUnlock = card._timers.length;
+    await card._handleRestriction();
+    await card.updateComplete;
+
+    expect(card._unlocked).toBe(true);
+    expect(card._timers).toHaveLength(timersBeforeUnlock + 1);
+    expect(overlayEl(card).style.pointerEvents).toBe('none');
+    expect(overlayEl(card).classList.contains('unlocked')).toBe(true);
+    expect(lockIcon(card).classList.contains('icon-hidden')).toBe(true);
+
+    card.remove();
+    document.body.appendChild(card);
+    await card.updateComplete;
+
+    expect(card._unlocked).toBe(false);
+    expect(card._timers).toHaveLength(0);
+    expect(overlayEl(card).style.pointerEvents).toBe('');
+    expect(overlayEl(card).classList.contains('locked')).toBe(true);
+    expect(overlayEl(card).classList.contains('unlocked')).toBe(false);
+    expect(lockIcon(card).classList.contains('icon-hidden')).toBe(false);
+
+    vi.advanceTimersByTime(10_000);
+    await card.updateComplete;
+    expect(card._unlocked).toBe(false);
+    expect(overlayEl(card).style.pointerEvents).toBe('');
+  });
+
+  it('relocks and restores locked_icon after detach and re-attach (with unlocked_icon)', async () => {
+    vi.useFakeTimers();
+    const card = await mountPinCard(
+      { ...pinConfig('1234'), locked_icon: 'mdi:bell-cancel', unlocked_icon: 'mdi:bell', duration: 5 },
+      '1234',
+    );
+    await card._handleRestriction();
+    await card.updateComplete;
+
+    expect(lockIcon(card).getAttribute('icon')).toBe('mdi:bell');
+    expect(lockIcon(card).classList.contains('icon-unlocked')).toBe(true);
+    expect(overlayEl(card).style.pointerEvents).toBe('none');
+
+    card.remove();
+    await card.updateComplete;
+    document.body.appendChild(card);
+    await card.updateComplete;
+
+    expect(card._unlocked).toBe(false);
+    expect(card._timers).toHaveLength(0);
+    expect(overlayEl(card).style.pointerEvents).toBe('');
+    expect(overlayEl(card).classList.contains('locked')).toBe(true);
+    expect(lockIcon(card).getAttribute('icon')).toBe('mdi:bell-cancel');
+    expect(lockIcon(card).classList.contains('icon-unlocked')).toBe(false);
+  });
+
+  it('re-renders locked overlay and icon when detached and re-attached alongside a hass update', async () => {
+    vi.useFakeTimers();
+    const sameState = { state: 'on' };
+    const card = document.createElement('restriction-card') as unknown as PinTestCard;
+    card.setConfig({
+      ...pinConfig('1234'),
+      locked_icon: 'mdi:lock',
+      unlocked_icon: 'mdi:lock-open',
+      duration: 5,
+      condition: { entity: 'binary_sensor.test', operator: '==', value: 'on' },
+    });
+    card._helpers = {
+      createCardElement: () => document.createElement('div'),
+      createRowElement: () => document.createElement('div'),
+      showEnterCodeDialog: vi.fn().mockResolvedValue('1234'),
+    };
+    card.hass = createHassWithEntityState(sameState);
+    document.body.appendChild(card);
+    await card.updateComplete;
+
+    await card._handleRestriction();
+    await card.updateComplete;
+    expect(card._unlocked).toBe(true);
+    expect(overlayEl(card).style.pointerEvents).toBe('none');
+    expect(lockIcon(card).getAttribute('icon')).toBe('mdi:lock-open');
+
+    // Detach, re-attach, and push a new hass object with unchanged watched entity in the same update batch
+    card.remove();
+    document.body.appendChild(card);
+    card.hass = createHassWithEntityState(sameState);
+    await card.updateComplete;
+
+    expect(card._unlocked).toBe(false);
+    expect(overlayEl(card).style.pointerEvents).toBe('');
+    expect(overlayEl(card).classList.contains('locked')).toBe(true);
+    expect(overlayEl(card).classList.contains('unlocked')).toBe(false);
+    expect(lockIcon(card).getAttribute('icon')).toBe('mdi:lock');
+    expect(lockIcon(card).classList.contains('icon-unlocked')).toBe(false);
+  });
+
+  it('clears stuck retry_delay and invalid classes on disconnect so the card responds after re-attach', async () => {
+    vi.useFakeTimers();
+    const showEnterCodeDialog = vi.fn().mockResolvedValueOnce('9999').mockResolvedValueOnce('1234');
+    const card = document.createElement('restriction-card') as unknown as PinTestCard;
+    card.setConfig(pinConfig('1234', { retry_delay: 10, max_retries: 3 }));
+    card._helpers = {
+      createCardElement: () => document.createElement('div'),
+      createRowElement: () => document.createElement('div'),
+      showEnterCodeDialog,
+    };
+    card.hass = createHass('on');
+    document.body.appendChild(card);
+    await card.updateComplete;
+
+    await card._handleRestriction();
+    expect(card._delay).toBe(true);
+    expect(card._retries).toBe(1);
+    expect(lockIcon(card).classList.contains('icon-invalid')).toBe(true);
+    expect(overlayEl(card).classList.contains('overlay-invalid')).toBe(true);
+
+    card.remove();
+    document.body.appendChild(card);
+    await card.updateComplete;
+
+    expect(card._delay).toBe(false);
+    expect(card._retries).toBe(0);
+    expect(card._timers).toHaveLength(0);
+    expect(lockIcon(card).classList.contains('icon-invalid')).toBe(false);
+    expect(overlayEl(card).classList.contains('overlay-invalid')).toBe(false);
+
+    await card._handleRestriction();
+    await card.updateComplete;
+    expect(card._unlocked).toBe(true);
+    expect(overlayEl(card).style.pointerEvents).toBe('none');
+  });
+
+  it('clears stuck max_retries_delay and invalid classes on disconnect so the card responds after re-attach', async () => {
+    vi.useFakeTimers();
+    const showEnterCodeDialog = vi.fn().mockResolvedValueOnce('9999').mockResolvedValueOnce('1234');
+    const card = document.createElement('restriction-card') as unknown as PinTestCard;
+    card.setConfig(pinConfig('1234', { max_retries: 1, max_retries_delay: 30 }));
+    card._helpers = {
+      createCardElement: () => document.createElement('div'),
+      createRowElement: () => document.createElement('div'),
+      showEnterCodeDialog,
+    };
+    card.hass = createHass('on');
+    document.body.appendChild(card);
+    await card.updateComplete;
+
+    await card._handleRestriction();
+    expect(card._maxed).toBe(true);
+    expect(card._retries).toBe(1);
+    expect(lockIcon(card).classList.contains('icon-invalid')).toBe(true);
+    expect(overlayEl(card).classList.contains('overlay-invalid')).toBe(true);
+
+    card.remove();
+    document.body.appendChild(card);
+    await card.updateComplete;
+
+    expect(card._maxed).toBe(false);
+    expect(card._delay).toBe(false);
+    expect(card._retries).toBe(0);
+    expect(card._timers).toHaveLength(0);
+    expect(lockIcon(card).classList.contains('icon-invalid')).toBe(false);
+    expect(overlayEl(card).classList.contains('overlay-invalid')).toBe(false);
+
+    await card._handleRestriction();
+    await card.updateComplete;
+    expect(card._unlocked).toBe(true);
+    expect(overlayEl(card).style.pointerEvents).toBe('none');
+  });
+
+  it('clears invalid blink classes when disconnected during a blocked card feedback timer', async () => {
+    vi.useFakeTimers();
+    const card = document.createElement('restriction-card') as unknown as PinTestCard;
+    card.setConfig({ ...createBaseConfig(), restrictions: { block: {} } });
+    card._helpers = { createCardElement: () => document.createElement('div') };
+    card.hass = createHass('on');
+    document.body.appendChild(card);
+    await card.updateComplete;
+
+    await card._handleRestriction();
+    expect(lockIcon(card).classList.contains('icon-invalid')).toBe(true);
+    expect(overlayEl(card).classList.contains('overlay-invalid')).toBe(true);
+
+    card.remove();
+    document.body.appendChild(card);
+    await card.updateComplete;
+
+    expect(card._timers).toHaveLength(0);
+    expect(lockIcon(card).classList.contains('icon-invalid')).toBe(false);
+    expect(overlayEl(card).classList.contains('overlay-invalid')).toBe(false);
+  });
+
+  it('does not unlock when a confirm dialog resolves after disconnect or detach and re-attach', async () => {
+    let resolveConfirm!: (value: boolean) => void;
+    const mountDeferredConfirm = async () => {
+      const card = document.createElement('restriction-card') as unknown as PinTestCard;
+      card.setConfig({ ...createBaseConfig(), restrictions: { confirm: {} } });
+      card._helpers = {
+        createCardElement: () => document.createElement('div'),
+        showConfirmationDialog: vi.fn(
+          () =>
+            new Promise<boolean>((resolve) => {
+              resolveConfirm = resolve;
+            }),
+        ),
+      };
+      card.hass = { ...createHass('on'), localize: () => '' } as unknown as HomeAssistant;
+      document.body.appendChild(card);
+      await card.updateComplete;
+      return card;
+    };
+
+    // Case 1: resolves while disconnected
+    const disconnectedCard = await mountDeferredConfirm();
+    const pending1 = disconnectedCard._handleRestriction();
+    disconnectedCard.remove();
+    resolveConfirm(true);
+    await pending1;
+    await disconnectedCard.updateComplete;
+
+    expect(disconnectedCard._unlocked).toBe(false);
+    expect(disconnectedCard._timers).toHaveLength(0);
+    expect(overlayEl(disconnectedCard).style.pointerEvents).toBe('');
+
+    // Case 2: resolves after detach and quick re-attach
+    const reattachedCard = await mountDeferredConfirm();
+    const pending2 = reattachedCard._handleRestriction();
+    reattachedCard.remove();
+    document.body.appendChild(reattachedCard);
+    resolveConfirm(true);
+    await pending2;
+    await reattachedCard.updateComplete;
+
+    expect(reattachedCard._unlocked).toBe(false);
+    expect(reattachedCard._timers).toHaveLength(0);
+    expect(overlayEl(reattachedCard).style.pointerEvents).toBe('');
+  });
+
+  it('does not unlock or record retries when a PIN dialog resolves after disconnect or detach and re-attach', async () => {
+    let resolvePin!: (value: string | null) => void;
+    const mountDeferredPin = async () => {
+      const card = document.createElement('restriction-card') as unknown as PinTestCard;
+      card.setConfig(pinConfig('1234', { max_retries: 3, retry_delay: 5 }));
+      card._helpers = {
+        createCardElement: () => document.createElement('div'),
+        createRowElement: () => document.createElement('div'),
+        showEnterCodeDialog: vi.fn(
+          () =>
+            new Promise<string | null>((resolve) => {
+              resolvePin = resolve;
+            }),
+        ),
+      };
+      card.hass = createHass('on');
+      document.body.appendChild(card);
+      await card.updateComplete;
+      return card;
+    };
+
+    // Case 1: valid PIN resolves while disconnected
+    const disconnectedCard = await mountDeferredPin();
+    const pending1 = disconnectedCard._handleRestriction();
+    disconnectedCard.remove();
+    resolvePin('1234');
+    await pending1;
+    await disconnectedCard.updateComplete;
+
+    expect(disconnectedCard._unlocked).toBe(false);
+    expect(disconnectedCard._timers).toHaveLength(0);
+    expect(overlayEl(disconnectedCard).style.pointerEvents).toBe('');
+
+    // Case 2: valid PIN resolves after detach and quick re-attach
+    const reattachedCard = await mountDeferredPin();
+    const pending2 = reattachedCard._handleRestriction();
+    reattachedCard.remove();
+    document.body.appendChild(reattachedCard);
+    resolvePin('1234');
+    await pending2;
+    await reattachedCard.updateComplete;
+
+    expect(reattachedCard._unlocked).toBe(false);
+    expect(reattachedCard._timers).toHaveLength(0);
+    expect(overlayEl(reattachedCard).style.pointerEvents).toBe('');
+
+    // Case 3: wrong PIN resolves after detach and quick re-attach
+    const wrongPinCard = await mountDeferredPin();
+    const pending3 = wrongPinCard._handleRestriction();
+    wrongPinCard.remove();
+    document.body.appendChild(wrongPinCard);
+    resolvePin('9999');
+    await pending3;
+    await wrongPinCard.updateComplete;
+
+    expect(wrongPinCard._retries).toBe(0);
+    expect(wrongPinCard._delay).toBe(false);
+    expect(lockIcon(wrongPinCard).classList.contains('icon-invalid')).toBe(false);
+  });
+
+  it('retries loadCardHelpers cleanly on reconnect after disconnecting while waiting', async () => {
+    delete (window as WindowWithCardHelpers).loadCardHelpers;
+
+    const card = document.createElement('restriction-card') as unknown as PinTestCard;
+    card.setConfig(createBaseConfig());
+    card.hass = createHass('on');
+    document.body.appendChild(card);
+    await card.updateComplete;
+
+    expect(card._helpers).toBeUndefined();
+    expect(card.shadowRoot?.getElementById('card')).toBeNull();
+
+    // Disconnect cancels the initial wait for window.loadCardHelpers
+    card.remove();
+
+    const helpers = {
+      createCardElement: () => document.createElement('div'),
+      createRowElement: () => document.createElement('div'),
+    };
+    const loadCardHelpersMock = vi.fn().mockResolvedValue(helpers);
+    (window as WindowWithCardHelpers).loadCardHelpers = loadCardHelpersMock;
+
+    // Re-attaching should retry loadCardHelpers() and render the wrapped card
+    document.body.appendChild(card);
+    await vi.waitFor(() => {
+      expect(card._helpers).toBe(helpers);
+    });
+    await card.updateComplete;
+
+    expect(loadCardHelpersMock).toHaveBeenCalledTimes(1);
+    expect(card.shadowRoot?.getElementById('card')).not.toBeNull();
   });
 });
