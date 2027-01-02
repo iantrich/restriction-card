@@ -1,6 +1,6 @@
 {
   "compilerOptions": {
-    "target": "es2022",
+    "target": "es2021",
     "module": "esnext",
     "moduleResolution": "bundler",
     "lib": [
