@@ -2866,13 +2866,13 @@ __metadata:
   linkType: hard
 
 "js-yaml@npm:^4.1.1":
-  version: 4.3.2
-  resolution: "js-yaml@npm:4.3.2"
+  version: 4.4.1
+  resolution: "js-yaml@npm:4.4.1"
   dependencies:
     argparse: "npm:^2.0.1"
   bin:
     js-yaml: bin/js-yaml.js
-  checksum: 10c0/dedd34c2e8fef1d504687f1bc94ed0ee1311a1f78770fa2800352c6d59c635ccf555009d74e9afe529ae62199da2b1ccef30e53dc84dcd8d2d8187c22574bc97
+  checksum: 10c0/0a418afd9fa19dc5fa45ef0928f50f5b125c631fa945ca27b70c1e57b2644f838bf85163e10c560006ccf4d9637d563daf2aefdea9914dc1e12001dfbb40110e
   languageName: node
   linkType: hard
 
