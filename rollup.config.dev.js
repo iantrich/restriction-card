@@ -20,7 +20,7 @@ export default {
   },
   plugins: [
     resolve(),
-    esbuild({ target: 'es2022' }),
+    esbuild({ target: 'es2021' }),
     json(),
     serve({
       contentBase: './dist',
